@@ -224,9 +224,11 @@ def local_feed(gen_threaded_aiohttp_server):
     Serve a minimal NuGet v3 feed from the test process.
 
     Returns a function registering a package file (id, version, bytes) on the feed, and
-    the server (``make_url("/v3/index.json")`` is the service index).
+    the server (``make_url("/v3/index.json")`` is the service index). Registrations list
+    the last version added for an id; the flat container lists every version.
     """
     packages = {}
+    flat_packages = {}
 
     async def service_index(request):
         return web.json_response(
@@ -236,7 +238,8 @@ def local_feed(gen_threaded_aiohttp_server):
                     {
                         "@id": server.make_url("/registrations/"),
                         "@type": "RegistrationsBaseUrl/3.6.0",
-                    }
+                    },
+                    {"@id": server.make_url("/flat/"), "@type": "PackageBaseAddress/3.0.0"},
                 ],
             }
         )
@@ -259,17 +262,32 @@ def local_feed(gen_threaded_aiohttp_server):
             raise web.HTTPNotFound()
         return web.Response(body=packages[package_id][1])
 
+    async def flat_versions(request):
+        package_id = request.match_info["package_id"]
+        if package_id not in flat_packages:
+            raise web.HTTPNotFound()
+        return web.json_response({"versions": list(flat_packages[package_id])})
+
+    async def flat_package(request):
+        versions = flat_packages.get(request.match_info["package_id"], {})
+        if request.match_info["version"] not in versions:
+            raise web.HTTPNotFound()
+        return web.Response(body=versions[request.match_info["version"]])
+
     app = web.Application()
     app.add_routes(
         [
             web.get("/v3/index.json", service_index),
             web.get("/registrations/{package_id}/index.json", registration),
             web.get("/packages/{package_id}.nupkg", package),
+            web.get("/flat/{package_id}/index.json", flat_versions),
+            web.get("/flat/{package_id}/{version}/{filename}", flat_package),
         ]
     )
     server = gen_threaded_aiohttp_server(app, None, [])
 
     def _add_package(package_id, version, data):
         packages[package_id.lower()] = (version, data)
+        flat_packages.setdefault(package_id.lower(), {})[version.lower()] = data
 
     return _add_package, server

@@ -6,8 +6,10 @@ restore, diff our response against the equivalent api.nuget.org resource.
 
 Endpoints (relative to a distribution's base URL):
 - v3/index.json                                       service index
-- v3-flatcontainer/{id}/index.json                    package versions (incl. unlisted)
-- v3-flatcontainer/{id}/{version}/{id}.{version}.nupkg
+- v3-flatcontainer/{id}/index.json                    package versions (incl. unlisted, and
+                                                      the remote's for pull-through caching)
+- v3-flatcontainer/{id}/{version}/{id}.{version}.nupkg  fetched through the distribution's
+                                                      remote when not stored (pull-through)
 - v3-flatcontainer/{id}/{version}/{id}.{version}.snupkg  symbol package, when one is stored
 - v3-flatcontainer/{id}/{version}/{id}.nuspec         manifest (404 for on-demand packages
                                                       whose .nupkg was never fetched)
@@ -37,6 +39,7 @@ from django.conf import settings
 
 from pulpcore.plugin.models import ContentArtifact
 
+from pulp_nuget.app import pull_through
 from pulp_nuget.app.nuspec import (
     InvalidNupkgError,
     is_semver2,
@@ -140,16 +143,57 @@ def service_index(distribution):
 
 
 def flatcontainer_versions(distribution, package_id_lower):
-    """The v3-flatcontainer/{id}/index.json version list, or None if the id is unknown."""
-    versions = list(
+    """
+    The v3-flatcontainer/{id}/index.json version list, or None if the id is unknown.
+
+    With a remote, the upstream versions its filters allow are listed too; the local
+    versions alone are listed when the upstream cannot be reached.
+    """
+    versions = set(
         get_packages(distribution)
         .filter(package_id_lower=package_id_lower)
         .values_list("version_normalized", flat=True)
     )
+    if distribution.remote_id is not None:
+        remote = distribution.remote.cast()
+        upstream = pull_through.upstream_versions(remote, package_id_lower) or []
+        versions.update(version for version in upstream if remote.allows(package_id_lower, version))
     if not versions:
         return None
-    versions.sort(key=version_sort_key)
-    return {"versions": versions}
+    return {"versions": sorted(versions, key=version_sort_key)}
+
+
+def stored_package_artifact(distribution, package_id_lower, version):
+    """
+    The domain's stored file for a .nupkg the distribution's remote would fetch, or None.
+
+    A domain stores one file per package id and version, so the stored file is served
+    rather than upstream bytes that might differ; it is added to the repository as
+    pull-through content would be. Only versions the upstream lists are served, so other
+    repositories' packages are not exposed through this distribution.
+    """
+    from pulp_nuget.app.models import NugetPackageContent
+
+    remote = distribution.remote.cast()
+    if not remote.allows(package_id_lower, version):
+        return None
+    if version not in (pull_through.upstream_versions(remote, package_id_lower) or []):
+        return None
+    content_artifact = (
+        ContentArtifact.objects.select_related("artifact")
+        .filter(
+            content__in=NugetPackageContent.objects.filter(
+                package_id_lower=package_id_lower,
+                version_normalized=version,
+                _pulp_domain=distribution.pulp_domain_id,
+            ),
+            artifact__isnull=False,
+        )
+        .first()
+    )
+    if content_artifact is not None and distribution.repository is not None:
+        distribution.repository.cast().pull_through_add_content(content_artifact)
+    return content_artifact
 
 
 def get_package_artifact(distribution, package_id_lower, version, filename):
@@ -588,6 +632,13 @@ def handle(distribution, path):
             )
             if content_artifact is not None:
                 return content_artifact
+            version = match["version"].lower()
+            if (
+                distribution.remote_id is not None
+                and match["filename"].lower() == f"{package_id_lower}.{version}.nupkg"
+            ):
+                # None lets pulpcore fetch the package through the remote.
+                return stored_package_artifact(distribution, package_id_lower, version)
         return None
 
     if match := SYMBOLS_RE.match(path):

@@ -22,6 +22,7 @@ Only the v3 protocol is implemented; there is no v2/OData support.
 
 - [Upload and host packages](site:pulp_nuget/docs/user/guides/upload-host/)
 - [Mirror packages from an upstream feed](site:pulp_nuget/docs/user/guides/sync/)
+- [Cache an upstream feed (pull-through)](site:pulp_nuget/docs/user/guides/pull-through/)
 - [Download from alternate content sources](site:pulp_nuget/docs/user/guides/acs/)
 - [Push packages with the dotnet CLI](site:pulp_nuget/docs/user/guides/push/)
 - [Unlist and relist versions](site:pulp_nuget/docs/user/guides/unlist/)

@@ -116,6 +116,14 @@ def _dispatch_push(request, base_path, serializer_name, model):
                 "The distribution at '{}' has no repository; packages cannot be pushed to it."
             ).format(base_path)
         )
+    if distribution.remote_id is not None:
+        # Otherwise a version published upstream could shadow a pushed package.
+        raise ValidationError(
+            _(
+                "The distribution at '{}' has a remote (pull-through caching); push private "
+                "packages to a separate distribution."
+            ).format(base_path)
+        )
     repository = distribution.repository.cast()
 
     files = list(request.FILES.values())

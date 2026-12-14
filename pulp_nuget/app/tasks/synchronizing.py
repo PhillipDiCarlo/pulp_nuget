@@ -36,7 +36,8 @@ from pulp_nuget.app.models import (
 from pulp_nuget.app.nuspec import (
     InvalidVersionRangeError,
     canonical_version,
-    parse_package_filter,
+    parse_package_filters,
+    version_wanted,
 )
 
 log = logging.getLogger(__name__)
@@ -61,15 +62,11 @@ SEARCH_PAGE_SIZE = 200
 
 
 def _parse_filters(entries):
-    """Parse includes/excludes entries into {package_id_lower: [VersionRange or None]}."""
-    filters = {}
-    for entry in entries:
-        try:
-            package_id, version_range = parse_package_filter(entry)
-        except InvalidVersionRangeError as exc:
-            raise SyncError(str(exc))
-        filters.setdefault(package_id, []).append(version_range)
-    return filters
+    """Parse includes/excludes entries, failing the sync on an invalid one."""
+    try:
+        return parse_package_filters(entries)
+    except InvalidVersionRangeError as exc:
+        raise SyncError(str(exc))
 
 
 def _service_resource(service_index, types, remote_url, resource_name):
@@ -322,22 +319,9 @@ class NugetFirstStage(Stage):
             return json.load(fp)
 
     def _wanted(self, package_id, version):
-        """
-        Whether a version passes the include ranges and is not excluded.
-
-        Include ranges select conservatively (prereleases only when a bound is
-        prerelease); exclude ranges remove aggressively (pure precedence, so
-        ``(,2.0)`` also drops 2.0's prereleases).
-        """
-        include_ranges = self.includes.get(package_id, [])
-        if not any(
-            version_range is None or version_range.matches_for_include(version)
-            for version_range in include_ranges
-        ):
-            return False
-        return not any(
-            version_range is not None and version_range.contains(version)
-            for version_range in self.excludes.get(package_id, [])
+        """Whether a version passes the include ranges and is not excluded."""
+        return version_wanted(
+            self.includes.get(package_id, []), self.excludes.get(package_id, []), version
         )
 
     def _page_may_match(self, package_id, page):
