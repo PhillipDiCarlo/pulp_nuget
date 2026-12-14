@@ -245,6 +245,33 @@ def parse_package_filter(entry):
     return package_id.lower(), version_range
 
 
+def parse_package_filters(entries):
+    """Parse includes/excludes entries into {package_id_lower: [VersionRange or None]}."""
+    filters = {}
+    for entry in entries:
+        package_id, version_range = parse_package_filter(entry)
+        filters.setdefault(package_id, []).append(version_range)
+    return filters
+
+
+def version_wanted(include_ranges, exclude_ranges, version):
+    """
+    Whether a version passes one of a package's include ranges and none of its excludes.
+
+    Include ranges select conservatively (prereleases only when a bound is
+    prerelease); exclude ranges remove aggressively (pure precedence, so
+    ``(,2.0)`` also drops 2.0's prereleases). A None range matches every version.
+    """
+    if not any(
+        version_range is None or version_range.matches_for_include(version)
+        for version_range in include_ranges
+    ):
+        return False
+    return not any(
+        version_range is None or version_range.contains(version) for version_range in exclude_ranges
+    )
+
+
 def _local_name(element):
     """Tag name of an element with any XML namespace stripped."""
     return element.tag.rsplit("}", 1)[-1]

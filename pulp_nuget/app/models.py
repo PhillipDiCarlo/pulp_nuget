@@ -1,5 +1,6 @@
 """Models for the pulp_nuget plugin."""
 
+from gettext import gettext as _
 from logging import getLogger
 
 from django.conf import settings
@@ -19,7 +20,12 @@ from pulpcore.plugin.models import (
 )
 from pulpcore.plugin.util import get_domain_pk
 
-from pulp_nuget.app.nuspec import version_sort_key
+from pulp_nuget.app.nuspec import (
+    parse_nupkg,
+    parse_package_filters,
+    version_sort_key,
+    version_wanted,
+)
 
 logger = getLogger(__name__)
 
@@ -118,6 +124,26 @@ class NugetPackageContent(Content):
             f"{self.package_id_lower}.{self.version_normalized}.nupkg"
         )
 
+    @staticmethod
+    def init_from_artifact_and_relative_path(artifact, relative_path):
+        """An unsaved package parsed from a .nupkg fetched by pull-through caching."""
+        with artifact.file.open("rb") as fp:
+            metadata = parse_nupkg(fp)
+        package = NugetPackageContent(
+            package_id_lower=metadata["package_id"].lower(),
+            pulp_domain_id=artifact.pulp_domain_id,
+            _pulp_domain_id=artifact.pulp_domain_id,
+            **metadata,
+        )
+        # The upstream must not store a package under another id or version.
+        if not relative_path.lower().endswith("/" + package.relative_path):
+            raise ValueError(
+                _("The package at {} is {} {}.").format(
+                    relative_path, package.package_id, package.version
+                )
+            )
+        return package
+
     class Meta:
         default_related_name = "%(app_label)s_%(model_name)s"
         unique_together = ("package_id_lower", "version_normalized", "_pulp_domain")
@@ -178,6 +204,36 @@ class NugetRemote(Remote, AutoAddObjPermsMixin):
     # Same syntax; matching packages are skipped even when includes matches them.
     excludes = models.JSONField(default=list)
 
+    def allows(self, package_id_lower, version):
+        """Whether includes and excludes let pull-through caching fetch a package version."""
+        includes = parse_package_filters(self.includes)
+        include_ranges = [None] if "*" in includes else includes.get(package_id_lower, [])
+        exclude_ranges = parse_package_filters(self.excludes).get(package_id_lower, [])
+        return version_wanted(include_ranges, exclude_ranges, version)
+
+    def get_remote_artifact_url(self, relative_path=None, request=None):
+        """The upstream URL of a flat-container .nupkg the filters allow, or None."""
+        from pulp_nuget.app import pull_through, v3_api
+
+        match = v3_api.FLATCONTAINER_RE.match(relative_path or "")
+        if match is None or match["version"] is None:
+            return None
+        package_id, version = match["package_id"].lower(), match["version"].lower()
+        if match["filename"].lower() != f"{package_id}.{version}.nupkg":
+            return None
+        if not self.allows(package_id, version):
+            return None
+        base = pull_through.cached_package_base_address(self)
+        if base is None:
+            return None
+        return f"{base}{package_id}/{version}/{package_id}.{version}.nupkg"
+
+    def get_remote_artifact_content_type(self, relative_path=None):
+        """Packages are saved; nothing else is fetched through the remote."""
+        if relative_path and relative_path.lower().endswith(".nupkg"):
+            return NugetPackageContent
+        return None
+
     class Meta:
         default_related_name = "%(app_label)s_%(model_name)s"
         permissions = [
@@ -196,6 +252,7 @@ class NugetRepository(Repository, AutoAddObjPermsMixin):
     """
 
     TYPE = "nuget"
+    PULL_THROUGH_SUPPORTED = True
 
     CONTENT_TYPES = [NugetPackageContent, NugetSymbolPackageContent]
     REMOTE_TYPES = [NugetRemote]

@@ -636,6 +636,7 @@ class NugetDistributionViewSet(core.DistributionViewSet, core.RolesMixin):
                     "has_model_or_domain_perms:nuget.add_nugetdistribution",
                     "has_repo_or_repo_ver_param_model_or_domain_or_obj_perms:"
                     "nuget.view_nugetrepository",
+                    "has_remote_param_model_or_domain_or_obj_perms:nuget.view_nugetremote",
                 ],
             },
             {
@@ -653,6 +654,7 @@ class NugetDistributionViewSet(core.DistributionViewSet, core.RolesMixin):
                     "has_model_or_domain_or_obj_perms:nuget.view_nugetdistribution",
                     "has_repo_or_repo_ver_param_model_or_domain_or_obj_perms:"
                     "nuget.view_nugetrepository",
+                    "has_remote_param_model_or_domain_or_obj_perms:nuget.view_nugetremote",
                 ],
             },
             {
