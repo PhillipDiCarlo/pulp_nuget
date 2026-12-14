@@ -28,7 +28,7 @@ requires-python = ">=3.11"
 dependencies = [
   # get_repository_publication_and_version(), used on every content-app request,
   # was added to Distribution in pulpcore 3.106.0.
-  "pulpcore>=3.106.0,<3.130",
+  "pulpcore>=3.118.0,<3.130",
 ]
 
 [project.urls]
