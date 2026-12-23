@@ -26,6 +26,23 @@ def _reject_conflicting_file(model, data):
         )
 
 
+def _reject_pull_through_repository(data):
+    """Fail the upload when a distribution with a remote serves the target repository."""
+    repository = data.get("repository")
+    if (
+        repository is not None
+        and models.NugetDistribution.objects.filter(
+            repository=repository, remote__isnull=False
+        ).exists()
+    ):
+        raise serializers.ValidationError(
+            _(
+                "The repository is served by a distribution with a remote (pull-through "
+                "caching); upload private packages to a separate repository."
+            )
+        )
+
+
 class NugetPackageSerializer(
     platform.SingleArtifactContentUploadSerializer, platform.ContentChecksumSerializer
 ):
@@ -69,6 +86,11 @@ class NugetPackageSerializer(
         ),
         read_only=True,
     )
+
+    def validate(self, data):
+        data = super().validate(data)
+        _reject_pull_through_repository(data)
+        return data
 
     def deferred_validate(self, data):
         """Parse the .nuspec metadata out of the artifact."""
@@ -166,6 +188,11 @@ class NugetSymbolPackageSerializer(
         ),
         read_only=True,
     )
+
+    def validate(self, data):
+        data = super().validate(data)
+        _reject_pull_through_repository(data)
+        return data
 
     def deferred_validate(self, data):
         """Parse the manifest and the PDB identities out of the artifact."""
@@ -397,6 +424,18 @@ class NugetDistributionSerializer(platform.DistributionSerializer):
     available at ``<base_url>/v3/index.json``.
     """
 
+    remote = platform.DetailRelatedField(
+        required=False,
+        help_text=_(
+            "Remote that packages missing from the repository are fetched from and saved "
+            "into it (pull-through caching). Anyone who can read the distribution can make "
+            "Pulp download any package the remote's includes and excludes allow."
+        ),
+        view_name_pattern=r"remotes(-.*/.*)-detail",
+        queryset=models.NugetRemote.objects.all(),
+        allow_null=True,
+    )
+
     class Meta:
-        fields = platform.DistributionSerializer.Meta.fields
+        fields = platform.DistributionSerializer.Meta.fields + ("remote",)
         model = models.NugetDistribution
